@@ -13,13 +13,13 @@ on:
         default: ""
         type: string
       skip_gms:
-        description: "Skip GMS files to reduce repo size"
+        description: "Skip GMS files to reduce repo size (0 = push everything)"
         required: false
-        default: "1"
+        default: "0"
         type: choice
         options:
-          - "1"
           - "0"
+          - "1"
           - "2"
       push_to_github:
         description: "Push full dump to GitHub (requires GH_PAT secret)"
@@ -50,6 +50,10 @@ jobs:
           sudo rm -rf /opt/hostedtoolcache/CodeQL
           sudo rm -rf /usr/local/share/boost
           sudo rm -rf /usr/local/share/powershell
+          sudo rm -rf /usr/share/swift
+          sudo rm -rf /usr/local/julia*
+          sudo rm -rf /opt/hostedtoolcache/go
+          sudo rm -rf /opt/hostedtoolcache/Ruby
           sudo docker image prune --all --force || true
           sudo apt-get clean
           echo "=== Disk after cleanup ==="
