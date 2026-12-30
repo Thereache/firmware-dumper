@@ -1,0 +1,157 @@
+name: Firmware Dump & Device Tree
+
+on:
+  workflow_dispatch:
+    inputs:
+      firmware_url:
+        description: "Firmware URL (Direct link, GDrive, Mega, MediaFire, AFH, OneDrive)"
+        required: true
+        type: string
+      github_org:
+        description: "Target GitHub Org (leave empty to push under your personal account)"
+        required: false
+        default: ""
+        type: string
+      skip_gms:
+        description: "Skip GMS files to reduce repo size"
+        required: false
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "0"
+          - "2"
+      push_to_github:
+        description: "Push full dump to GitHub (requires GH_PAT secret)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dump-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Free up runner disk space
+        run: |
+          echo "=== Disk before cleanup ==="
+          df -h /
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf /usr/local/share/powershell
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          echo "=== Disk after cleanup ==="
+          df -h /
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dump dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            zip unzip p7zip-full sharutils uudeview mpack arj cabextract \
+            device-tree-compiler liblzma-dev brotli lz4 axel gawk aria2 \
+            detox cpio rename liblz4-dev jq git-lfs curl ca-certificates
+          # Optional multiverse/archive tools (skip cleanly if unavailable on Ubuntu 24.04)
+          sudo apt-get install -y unrar || true
+          sudo apt-get install -y p7zip-rar || true
+          git lfs install
+
+      - name: Clone DumprX
+        run: |
+          git clone --depth=1 https://github.com/DumprX/DumprX.git dumprx
+
+      - name: Configure git and DumprX push credentials
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          PUSH_TO_GITHUB: ${{ inputs.push_to_github }}
+          TARGET_ORG: ${{ inputs.github_org }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          git config --global user.name "${REPO_OWNER}"
+          git config --global user.email "${ACTOR}@users.noreply.github.com"
+
+          if [[ "${PUSH_TO_GITHUB}" == "true" ]]; then
+            if [[ -z "${GH_PAT}" ]]; then
+              echo "::warning::GH_PAT secret is not set. Skipping GitHub push; outputs will be uploaded as artifacts."
+              exit 0
+            fi
+            umask 077
+            printf '%s' "${GH_PAT}" > dumprx/.github_token
+            if [[ -n "${TARGET_ORG}" ]]; then
+              printf '%s' "${TARGET_ORG}" > dumprx/.github_orgname
+              echo "Configured DumprX push target (org): ${TARGET_ORG}"
+            else
+              rm -f dumprx/.github_orgname
+              echo "Configured DumprX push target (personal account): ${REPO_OWNER}"
+            fi
+          else
+            echo "Push to GitHub disabled; outputs will be uploaded as artifacts only."
+          fi
+
+      - name: Resolve firmware URL
+        id: resolve
+        env:
+          INPUT_URL: ${{ inputs.firmware_url }}
+        run: |
+          RESOLVED_URL="$(python3 resolve_url.py "${INPUT_URL}")"
+          echo "Resolved URL: ${RESOLVED_URL}"
+          echo "url=${RESOLVED_URL}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run DumprX
+        working-directory: dumprx
+        env:
+          FIRMWARE_URL: ${{ steps.resolve.outputs.url }}
+          DUMPRX_SKIP_GMS_PUSH: ${{ inputs.skip_gms }}
+        run: |
+          set -o pipefail
+          bash ./dumper.sh "${FIRMWARE_URL}"
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## Firmware Dump Summary"
+            if [[ -f dumprx/out/README.md ]]; then
+              echo ""
+              cat dumprx/out/README.md
+            else
+              echo ""
+              echo "No \`dumprx/out/README.md\` generated. Check the **Run DumprX** step logs."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload generated device trees and metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dump-outputs-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            dumprx/out/aosp-device-tree/**
+            dumprx/out/twrp-device-tree/**
+            dumprx/out/README.md
+            dumprx/out/all_files.txt
+
+      - name: Cleanup token file
+        if: always()
+        run: |
+          rm -f dumprx/.github_token dumprx/.github_orgname
