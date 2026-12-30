@@ -37,6 +37,7 @@ Automated firmware dump + AOSP/TWRP device tree generator using [DumprX](https:/
      - `1`: skip GMS files for non-Google devices (smaller, faster push)
      - `2`: always skip GMS files
    - **push_to_github**: `true` to push full dump to GitHub, `false` to only save device trees as Artifacts
+   - **private_dump_repo**: `true` *(default)* to create `<brand>_<codename>_dump` as a private repo (`false` for public)
 
 ## Outputs
 - **Full dump repo** (when `push_to_github` is `true` and `GH_PAT` is set): `https://github.com/<owner-or-org>/<brand>_<codename>_dump`

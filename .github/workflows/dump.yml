@@ -26,6 +26,11 @@ on:
         required: false
         default: true
         type: boolean
+      private_dump_repo:
+        description: "Create the target dump repository as private"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -108,6 +113,28 @@ jobs:
             fi
           else
             echo "Push to GitHub disabled; outputs will be uploaded as artifacts only."
+          fi
+
+      - name: Configure dump repo visibility
+        env:
+          PRIVATE_DUMP_REPO: ${{ inputs.private_dump_repo }}
+        run: |
+          if [[ "${PRIVATE_DUMP_REPO}" == "true" ]]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          p = Path("dumprx/dumper.sh")
+          text = p.read_text(encoding="utf-8")
+          target = '"description": "\'"${description}"\'"}'
+          replacement = '"description": "\'"${description}"\'", "private": true}'
+          count = text.count(target)
+          if count == 0:
+              raise SystemExit("ERROR: Expected repo creation payload not found in dumprx/dumper.sh")
+          p.write_text(text.replace(target, replacement), encoding="utf-8")
+          print(f"Patched {count} repo creation call(s) in dumprx/dumper.sh to create private repos.")
+          PY
+            bash -n dumprx/dumper.sh
+          else
+            echo "Target dump repo will be created as public (DumprX default)."
           fi
 
       - name: Resolve firmware URL
